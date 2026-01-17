@@ -10,7 +10,7 @@ import {
   clearBoulderState,
 } from "../../features/boulder-state"
 import { log } from "../../shared/logger"
-import { clearSessionAgent } from "../../features/claude-code-session-state"
+import { clearSessionAgent, setSessionAgent } from "../../features/claude-code-session-state"
 
 export const HOOK_NAME = "start-work"
 
@@ -58,26 +58,29 @@ export function createStartWorkHook(ctx: PluginInput) {
         .map((p) => p.text)
         .join("\n")
         .trim() || ""
-
+      
       // Only trigger on actual command execution (contains <session-context> tag)
       // NOT on description text like "Start Sisyphus work session from Prometheus plan"
       const isStartWorkCommand = promptText.includes("<session-context>")
-
+      
       if (!isStartWorkCommand) {
         return
       }
-
+      
       log(`[${HOOK_NAME}] Processing start-work command`, {
         sessionID: input.sessionID,
       })
-
+      
       // Clear previous session agent (e.g., Prometheus) to allow mode transition
       clearSessionAgent(input.sessionID)
+
+      // Set session agent to orchestrator-sisyphus for execution
+      setSessionAgent(input.sessionID, "orchestrator-sisyphus")
 
       const existingState = readBoulderState(ctx.directory)
       const sessionId = input.sessionID
       const timestamp = new Date().toISOString()
-
+      
       let contextInfo = ""
       
       const explicitPlanName = extractUserRequestPlanName(promptText)
@@ -115,7 +118,7 @@ All ${progress.total} tasks are done. Create a new plan with: /plan "your task"`
 **Session ID**: ${sessionId}
 **Started**: ${timestamp}
 
-boulder.json has been created. Read the plan and begin execution.`
+boulder.json has been created. Read to plan and begin execution.`
           }
         } else {
           const incompletePlans = allPlans.filter(p => !getPlanProgress(p).isComplete)
@@ -133,7 +136,7 @@ Could not find a plan matching "${explicitPlanName}".
 Available incomplete plans:
 ${planList}
 
-Ask the user which plan to work on.`
+Ask to user which plan to work on.`
           } else {
             contextInfo = `
 ## Plan Not Found
@@ -158,7 +161,7 @@ No incomplete plans available. Create a new plan with: /plan "your task"`
 **Started**: ${existingState.started_at}
 
 The current session (${sessionId}) has been added to session_ids.
-Read the plan file and continue from the first unchecked task.`
+Read to plan file and continue from first unchecked task.`
         } else {
           contextInfo = `
 ## Previous Work Complete
@@ -167,7 +170,7 @@ The previous plan (${existingState.plan_name}) has been completed.
 Looking for new plans...`
         }
       }
-
+      
       if ((!existingState && !explicitPlanName) || (existingState && !explicitPlanName && getPlanProgress(existingState.active_plan).isComplete)) {
         const plans = findPrometheusPlans(ctx.directory)
         const incompletePlans = plans.filter(p => !getPlanProgress(p).isComplete)
@@ -190,7 +193,7 @@ All ${plans.length} plan(s) are complete. Create a new plan with: /plan "your ta
           const progress = getPlanProgress(planPath)
           const newState = createBoulderState(planPath, sessionId)
           writeBoulderState(ctx.directory, newState)
-
+          
           contextInfo += `
 
 ## Auto-Selected Plan
@@ -201,15 +204,15 @@ All ${plans.length} plan(s) are complete. Create a new plan with: /plan "your ta
 **Session ID**: ${sessionId}
 **Started**: ${timestamp}
 
-boulder.json has been created. Read the plan and begin execution.`
+boulder.json has been created. Read to plan and begin execution.`
         } else {
           const planList = incompletePlans.map((p, i) => {
             const progress = getPlanProgress(p)
-            const stat = require("node:fs").statSync(p)
+            const stat = require("node:fs").statSync
             const modified = new Date(stat.mtimeMs).toISOString()
             return `${i + 1}. [${getPlanName(p)}] - Modified: ${modified} - Progress: ${progress.completed}/${progress.total}`
           }).join("\n")
-
+          
           contextInfo += `
 
 <system-reminder>
@@ -220,11 +223,11 @@ Session ID: ${sessionId}
 
 ${planList}
 
-Ask the user which plan to work on. Present the options above and wait for their response.
+Ask to user which plan to work on. Present to options above and wait for their response.
 </system-reminder>`
         }
       }
-
+      
       const idx = output.parts.findIndex((p) => p.type === "text" && p.text)
       if (idx >= 0 && output.parts[idx].text) {
         output.parts[idx].text = output.parts[idx].text
@@ -233,7 +236,7 @@ Ask the user which plan to work on. Present the options above and wait for their
         
         output.parts[idx].text += `\n\n---\n${contextInfo}`
       }
-
+      
       log(`[${HOOK_NAME}] Context injected`, {
         sessionID: input.sessionID,
         hasExistingState: !!existingState,
